@@ -10,6 +10,8 @@ with deep-supervised Equilibrium Propagation.
                  learning-rate scaling + spectral cap) and the EMA of the parameters
     pipeline     the recipe (DEFAULTS), the training loop and the free-chain evaluator
     data         digit-relabelling test-time views
+    fast         the CUDA C++ engine behind `recursive.train --engine fast`
+    tools        cmp_grads (fast vs JAX gradients) and bench (fast engine timing)
 
     train        entry point: `python -m recursive.train`
     evaluate     entry point: `python -m recursive.evaluate`

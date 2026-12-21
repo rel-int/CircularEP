@@ -12,7 +12,8 @@ slots kept for solved ones; prune_sched / prune_keep). 90 epochs of 8000 puzzles
 puzzles at 16 stages. The recipe is CONFIG (= recursive.pipeline.DEFAULTS without the
 grid size N and the seed).
 
-    python -m recursive.train [--seed S] [--data_dir DIR] [--out DIR] [--set KEY=VALUE ...]
+    python -m recursive.train [--engine jax|fast] [--seed S] [--data_dir DIR] [--out DIR]
+                              [--set KEY=VALUE ...]
 
 reads train.npz / valid.npz written by `python -m sudoku.prepare` (default data/sudoku in
 the repository, or $SUDOKU_RRN_DIR) and writes best.pkl (the checkpoint read by
@@ -35,6 +36,9 @@ CONFIG = {k: v for k, v in pipeline.DEFAULTS.items() if k not in ("N", "seed")}
 def main():
     ap = argparse.ArgumentParser(description="Train the recursive circular model on "
                                              "Sudoku with deep-supervised EP.")
+    ap.add_argument("--engine", default="jax", choices=("jax", "fast"),
+                    help="training engine: jax (the reference) or fast (recursive.fast, "
+                         "CUDA C++; REC_FAST_FP32_MASTER=0 selects its FP16/BF16 state storage)")
     ap.add_argument("--seed", type=int, default=0,
                     help="random seed (initialisation, data order, loop counts)")
     ap.add_argument("--data_dir", default=sudoku_data.RRN_DIR,
@@ -67,9 +71,14 @@ def main():
 
     # solutions stay in 1..9; train() takes the first cfg["n_valid"] valid rows
     augment = functools.partial(sudoku_data.augment_batch, N=cfg["N"])
-    path = pipeline.train(cfg, tr_puzzles, tr_solutions, va_puzzles, va_solutions,
-                          outdir=out, tag=tag, augment_fn=augment,
-                          log=lambda s: print(s, flush=True))
+    if args.engine == "fast":
+        from recursive import fast
+        trainer = fast.train
+    else:
+        trainer = pipeline.train
+    path = trainer(cfg, tr_puzzles, tr_solutions, va_puzzles, va_solutions,
+                   outdir=out, tag=tag, augment_fn=augment,
+                   log=lambda s: print(s, flush=True))
     print(path, flush=True)
 
 
