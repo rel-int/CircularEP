@@ -1,6 +1,6 @@
 # Circular Predictive Coding Unlocks Effective Depth
 
-> **Faster training:** the [`CircularEP-fast`](https://github.com/rel-int/CircularEP/tree/CircularEP-fast) branch trains every model 2–4× faster with the same algorithm and recipes; it changes the arithmetic, so it does not reproduce these numbers exactly, but every run lands within the reported ranges.
+> **Faster training:** the [`CircularEP-fast`](https://github.com/rel-int/CircularEP/tree/CircularEP-fast) branch trains every model about 2–4× faster with the same algorithm and recipes; it changes the arithmetic, so it does not reproduce these numbers exactly, but every run lands within the reported ranges.
 
 Closing a shallow feedforward predictive coding network into a loop turns relaxation time into effective depth; the model is trained with equilibrium propagation (EP), and every weight update is local.
 
