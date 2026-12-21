@@ -5,19 +5,10 @@ Closing a shallow feedforward predictive coding network into a loop turns relaxa
 [![arXiv](https://img.shields.io/badge/arXiv-2611.27610-B31B1B)](https://arxiv.org/abs/2611.27610)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![JAX](https://img.shields.io/badge/built%20with-JAX-A142F4)](https://github.com/jax-ml/jax)
-[![Live demo](https://img.shields.io/badge/live%20demo-GitHub%20Pages-2EA44F)](https://rel-int.github.io/CircularEP/)
 
-Code for the paper [*Circular Predictive Coding Unlocks Effective Depth*](https://arxiv.org/abs/2611.27610) by Tommaso Salvatori and Matteo Forasassi (Relational Intelligence, Inc. and TU Wien).
+Code for the paper [*Circular Predictive Coding Unlocks Effective Depth*](https://arxiv.org/abs/2611.27610) by Tommaso Salvatori and Matteo Forasassi (Relational Intelligence, Inc. and TU Wien). Every model trains either with the reference JAX code or with a fast CUDA engine that runs the same algorithm and recipe (see [Fast engines](#fast-engines)).
 
-![Animation of a feedforward predictive coding network whose first and last hidden layers are identified, so that its layers close into a loop.](assets/circular_model.gif)
-
-*A feedforward predictive coding network closed into a loop.*
-
-Take a feedforward predictive coding network and identify its first and last hidden layers, $x_0 \equiv x_L$, so that the layers form a loop. The relaxation of the value nodes then sweeps around the loop instead of stopping at the output, so the effective depth of the network is set by the relaxation time rather than by the number of layers. The free equilibrium of the loop is the fixed point of an equivalent deep equilibrium model (Theorem 1).
-
-![Animation of the three learning phases on a 4×4 Sudoku: the value nodes of a four-layer loop relax while their prediction errors and the energy shrink (free phase), the output is pulled towards the label (nudging), and the weights are updated (weight update).](assets/learning_phases.gif)
-
-*The three phases of learning: free phase, nudged phase and local weight update.*
+Take a feedforward predictive coding network and identify its first and last hidden layers, $x_0 \equiv x_L$, so that the layers form a loop. The relaxation of the value nodes then sweeps around the loop instead of stopping at the output, so the effective depth of the network is set by the relaxation time rather than by the number of layers. The free equilibrium of the loop is the fixed point of an equivalent deep equilibrium model (Theorem 1). Learning has three phases:
 
 1. **Free phase.** Inference relaxes the value nodes to the zero-energy equilibrium $x^*$.
 2. **Nudged phase.** The output is weakly pulled towards the label with strength $\beta$, and the network settles at a nearby equilibrium $x^\beta$. The computer vision model runs one nudged phase per training step, with a random sign of $\beta$; the Sudoku models run a $+\beta$ and a $-\beta$ phase and average the two updates.
@@ -51,16 +42,26 @@ Views are digit relabelings of the same board; among 64 views, the answer with t
 | Standard | 66.4 ± 3.4 | 90.1 ± 1.1 |
 | Recursive | 84.4 ± 4.2 | 98.2 ± 0.7 |
 
-## Interactive demo
+## Fast engines
 
-The [live demo](https://rel-int.github.io/CircularEP/) runs a small trained circular network (two layers of 256 tanh units joined into a loop) on 4×4 Sudoku in the browser. It relaxes the energy live, folds and unfolds the loop into the equivalent deep feedforward network, applies the $+\beta$ nudge, shows the EP weight update, and lets you edit the clues. The demo is a static page with no build step; to run it locally:
+`--engine fast` trains with a CUDA engine instead of the JAX reference (`--engine jax`, the default). The fast engine keeps the recipe, the hyperparameters, the data stream and the evaluation, and changes only the arithmetic: hand-written CUDA kernels with cuBLASLt (Sudoku models) or Triton and cuDNN (computer vision), with reduced-precision storage where it does not change the training curve. Checkpoints have the same format, so every evaluation command below works on both.
 
 ```bash
-cd demo
-python -m http.server 8000   # then open http://localhost:8000
+python -m sudoku.train --engine fast
+python -m recursive.train --engine fast
+python -m vision.train --dataset cifar10 --engine fast
 ```
 
-Opening `demo/index.html` directly from disk does not work, because browsers block ES modules on `file://`. See [demo/README.md](demo/README.md) for details.
+Single runs, seed 0, on one H100 (single-view test board accuracy, %; training time per epoch excludes validation):
+
+| Model | Paper (mean ± s.d.) | JAX, seed 0 | Fast, seed 0 | JAX s/epoch | Fast s/epoch |
+|---|---|---|---|---|---|
+| Sudoku, standard (300 sweeps) | 66.4 ± 3.4 | 68.23 | 68.46 | 7.36 | 1.84 |
+| Sudoku, recursive (32 stages) | 84.4 ± 4.2 | not rerun | 86.77 | 277.5 | about 73 |
+
+The standard model ran both engines with the same seed. Both peak at epoch 120–121 (validation 0.699 fast, 0.710 JAX) and then decline, and the checkpoint selected on validation avoids the decline. Up to the peak the two validation curves stay within 0.08 board accuracy of each other; during the decline they wander apart by up to 0.37. A full run takes 20 min with the fast engine against 45 min with JAX, validation included. The recursive fast run takes 2.2 h including validation, against about 7 h for JAX (277.5 s/epoch measured on the same GPU; the full JAX run was not repeated). The recursive engine keeps FP32 copies of its state by default; `REC_FAST_FP32_MASTER=0` switches to FP16/BF16 storage, which is faster but drifts further from the JAX gradient.
+
+The Sudoku engines compile their CUDA source with `nvcc` (sm_90a, so Hopper GPUs) on first use and cache the library in `build/fast` (`CEF_BUILD_DIR` moves it, `NVCC` picks the compiler). All fast engines need the CUDA build of PyTorch (with Triton); they were tested with PyTorch 2.7.1+cu126, Triton 3.3.1 and CUDA 12.9.
 
 ## Installation
 
@@ -127,13 +128,13 @@ python -m recursive.evaluate --ckpt runs/smoke/recursive/best.pkl --stages 4 --n
 ## Repository layout
 
 - `core/`: the EP engine: free and nudged phases, fixed-point solvers, spectral diagnostics and training utilities.
-- `vision/`: the circular convolutional model, CIFAR data loading, the CIFAR recipe (`recipes.py`) and the training script of every computer vision result (`train.py`).
+- `fast/`: the shared `nvcc` build helper of the CUDA engines.
+- `vision/`: the circular convolutional model, CIFAR data loading, the CIFAR recipe (`recipes.py`), the training script of every computer vision result (`train.py`) and its fast engine (`fast.py`).
 - `vision/imagenet32/`: ImageNet32 download and cache (`prepare.py`), loader and recipe (`recipe.py`).
-- `sudoku/`: the standard Sudoku model, data preparation, training (`train.py`) and evaluation with digit-relabeling views (`evaluate.py`).
-- `recursive/`: the recursive Sudoku model, its training pipeline (`pipeline.py`, `train.py`) and evaluation (`evaluate.py`).
+- `sudoku/`: the standard Sudoku model, data preparation, training (`train.py`), its fast engine (`fast.py`) and evaluation with digit-relabeling views (`evaluate.py`).
+- `recursive/`: the recursive Sudoku model, its training pipeline (`pipeline.py`, `train.py`), its fast engine (`fast.py`, `fast.cu`) and evaluation (`evaluate.py`).
+- `sudoku/tools/`, `recursive/tools/`: checks of a fast engine against the JAX gradient, and timing.
 - `paper/`: the reproduction guide (`README.md`) and the per-view evaluation pipeline of the Sudoku table (`paper/sudoku/`).
-- `demo/`: the interactive in-browser demo, deployed to GitHub Pages.
-- `assets/`: the animations of this file.
 
 ## Reproducing the paper
 

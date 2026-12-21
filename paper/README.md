@@ -48,6 +48,8 @@ python -m sudoku.train          # standard model, writes runs/sudoku/s<seed>/
 python -m recursive.train       # recursive model, writes runs/recursive/s<seed>/
 ```
 
+Add `--engine fast` to either command to train with the CUDA engine of the model (`sudoku/fast.py`, `recursive/fast.py`): same recipe, data stream, outputs and checkpoint format, different arithmetic (see [Fast engines](../README.md#fast-engines)). With seed 0 on one H100 the fast engines reach 68.46% (standard) and 86.77% (recursive, 32 stages) single-view test board accuracy; the JAX standard model with the same seed reaches 68.23%.
+
 `sudoku.train` writes `best_canon.pkl`, `best_eq.pkl` and `final.pkl`; the paper uses `best_eq.pkl` (selected on the damped equilibrium readout). `recursive.train` writes `best.pkl`, `last.pkl` and `log.json`; `--set KEY=VALUE` overrides a key of `CONFIG`.
 
 **Table 6: test-time views.** One view and 64 digit-relabeled views of all 18,000 test boards, at 300 sweeps of the damped readout for the standard model and at 32 stages for the recursive model. With 64 views, the self-cost selection picks the view whose answer has the lowest readout cost of the model (no labels); the oracle counts a board as solved if any view solves it (a ceiling, it reads the labels).
@@ -86,12 +88,13 @@ Expected board accuracy (%):
 
 ## Compute
 
-Approximate wall-clock time on one H100:
+Approximate wall-clock time on one H100, with the JAX reference engine (fast engine for the Sudoku models in parentheses):
 
 | Experiment | Training (one run) | Evaluation |
 |---|---|---|
 | CIFAR-10, CIFAR-100 | 1.5–2 h | included in training |
 | ImageNet32 | about 5 h | included in training |
-| Sudoku, recursive model | about 7 h | under 1 h for one view; of the order of a day for 64 views |
+| Sudoku, standard model | 45 min (fast: 20 min) | under 1 min for one view |
+| Sudoku, recursive model | about 7 h (fast: 2.2 h) | under 10 min for one view; of the order of a day for 64 views |
 
 Evaluating 64 views of the recursive model is the heaviest step: it costs 64 times the single-view evaluation.
