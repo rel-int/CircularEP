@@ -35,12 +35,14 @@ results:
                 sweeps (damp 1.0, cT 10), beta_scale 0.5; the training set stays in host
                 memory (cfg["batch_fn"]) and the selection metric is the plain 40-sweep
                 evaluation
---damp / --cT / --beta_scale override the preset.
+--damp / --cT / --beta_scale override the preset. --engine fast trains with the CUDA
+engine of vision/fast.py (same algorithm, data stream and evaluation; FP16 convolutions,
+fused kernels, CUDA graphs); the default is this JAX implementation.
 
     python -m vision.train --dataset cifar10|cifar100|imagenet32 [--seed S] [--epochs N]
                            [--damp D] [--cT T] [--stem_prec P] [--beta_scale B]
-                           [--data_dir DIR] [--out DIR] [--ckpt_dir DIR] [--resume]
-                           [--smoke]
+                           [--engine jax|fast] [--data_dir DIR] [--out DIR]
+                           [--ckpt_dir DIR] [--resume] [--smoke]
 
 Outputs: <out>/<tag>.json (history, best accuracy), <ckpt_dir>/<tag>_best.pkl (best
 parameters) and <ckpt_dir>/<tag>_ckpt.pkl (resume state); --out defaults to
@@ -92,10 +94,11 @@ PRESETS = {
 #   batch_fn      callable(key, idx) -> (x, y) building every training batch outside jit
 #                 (replaces the on-device gather and aug_fn; ImageNet32)
 #   resume        continue from <ckpt_dir>/<tag>_ckpt.pkl if it exists
+#   engine        "jax" (make_train_step) or "fast" (vision.fast.Engine)
 DEFAULTS = dict(
     lr_cycles=1, lr_floor_frac=0.0, seed=0, form="coupled",
     eval_solver="plain", var_pen=0.0, var_target=0.25, conv_tol=0.0, cap=0.0,
-    val_split=0.0, report_every=5, aug_fn=None, batch_fn=None, resume=False,
+    val_split=0.0, report_every=5, aug_fn=None, batch_fn=None, resume=False, engine="jax",
 )
 
 
@@ -372,6 +375,10 @@ def run(model, params, data, cfg, outdir, ckptdir=None, tag="vision"):
         hist = saved["hist"]
         best_acc, best_ep = saved["best_acc"], saved["best_epoch"]
         print(f"[{tag}] resumed at epoch {start_ep}", flush=True)
+    eng = None
+    if c["engine"] == "fast":
+        from vision.fast import Engine
+        eng = Engine(params, c, sched, opt_state if start_ep > 0 else None)
 
     def _out(secs):
         return dict(tag=tag, cfg=c, best_acc=best_acc, best_epoch=best_ep,
@@ -385,15 +392,19 @@ def run(model, params, data, cfg, outdir, ckptdir=None, tag="vision"):
         key, kp = jax.random.split(key)
         perm = jax.random.permutation(kp, NTR)
         t0 = time.time()
-        sums = None
-        for i in range(nsteps):
-            idx = perm[i * c["bs"]:(i + 1) * c["bs"]]
-            key, ka, ks = jax.random.split(key, 3)
-            x, y = get_batch(ka, idx)
-            params, opt_state, logs = step_fn(params, opt_state, x, y, ks)
-            params = proj(params)
-            cur = (logs["loss"], logs["acc"], logs["dE"])
-            sums = cur if sums is None else acc_add(sums, cur)
+        if eng is not None:
+            key, logs, sums = eng.train_epoch(key, perm, nsteps, get_batch)
+            params, opt_state = eng.params(), eng.opt_state()
+        else:
+            sums = None
+            for i in range(nsteps):
+                idx = perm[i * c["bs"]:(i + 1) * c["bs"]]
+                key, ka, ks = jax.random.split(key, 3)
+                x, y = get_batch(ka, idx)
+                params, opt_state, logs = step_fn(params, opt_state, x, y, ks)
+                params = proj(params)
+                cur = (logs["loss"], logs["acc"], logs["dE"])
+                sums = cur if sums is None else acc_add(sums, cur)
         jax.block_until_ready(params)
         sec = time.time() - t0
         secs.append(sec)
@@ -527,6 +538,8 @@ def main():
     ap.add_argument("--beta_scale", type=float, default=None,
                     help="beta = beta_scale * recipe beta (default: dataset preset, "
                          "1.0 for CIFAR, 0.5 for ImageNet32)")
+    ap.add_argument("--engine", default="jax", choices=("jax", "fast"),
+                    help="training engine: jax (default) or fast (vision/fast.py)")
     ap.add_argument("--data_dir", default=None,
                     help="dataset directory (default: data/cifar; ImageNet32: "
                          "data/imagenet32 or $IMAGENET32_ROOT)")
@@ -542,7 +555,7 @@ def main():
 
     params, cfg = build_preset(args.dataset, args.seed, args.epochs, args.damp, args.cT,
                                args.stem_prec, args.beta_scale, args.smoke)
-    cfg.update(resume=args.resume)
+    cfg.update(resume=args.resume, engine=args.engine)
     tag = run_tag(args.dataset, args.seed, args.stem_prec, args.beta_scale)
     out = args.out or os.path.join("runs", "vision", args.dataset, f"s{args.seed}")
     shown = {k: v for k, v in cfg.items() if k not in ("aug_fn", "batch_fn")}
