@@ -78,6 +78,7 @@ class Engine:
         self.act_temp = float(t)
         self.inv_temp = 1.0 / self.act_temp
         self.lr = np.asarray(lr_table, np.float64)
+        self.skip_tol = 5.5e-4          # free-phase early exit (relative residual)
         self.step_count = 0
         self.pos_oh = _to_torch(M._POS_OH).to(self.dev, torch.float32).contiguous()
 
@@ -186,7 +187,10 @@ class Engine:
         return hc0 @ theta["Wc2"] + theta["bc2"]
 
     # ------------------------------------------------------------ kernels
-    def _forward_and_grads(self, px, py):
+    def _forward_and_grads(self, px, py, s_override=None, w_override=None):
+        """The free phase, gate, nudged phases and all gradients on (px, py) (torch uint8).
+        Debug only: s_override (B, 81, 512) float32 replaces the free phase's final
+        iterate (z_free is rebuilt from it by one sweep), w_override (B,) the gate."""
         theta, psi, c = self.params["theta"], self.params["psi"], self.c
         B = px.shape[0]
         Wc1_s, bc1_s, Wc2_s, bc2, _, Wc2_unsc, Wc1_bf, Wc2_bf = self._prep_weights(theta)
@@ -199,7 +203,7 @@ class Engine:
             ctypes.c_float(float(c["norm_eps"])), ctypes.c_float(self.inv_temp), ctypes.c_float(1e-2),
             ctypes.c_float(float(c["beta"])), ctypes.c_float(float(c["conv_tol"])),
             ctypes.c_float(float(c["var_pen"])), ctypes.c_float(float(c["var_target"])),
-            ctypes.c_float(5.5e-4), ctypes.c_int(4), ctypes.c_int(1),
+            ctypes.c_float(self.skip_tol), ctypes.c_int(4), ctypes.c_int(1),
             _ptr(self._Wt1_pad), _ptr(self._bt1_pad), _ptr(self._Wt2_pad), _ptr(self._bt2_pad),
             _ptr(self._Wt2_unsc_pad),
             _ptr(Wc1_s), _ptr(bc1_s), _ptr(Wc2_s), _ptr(bc2), _ptr(Wc2_unsc),
@@ -227,7 +231,7 @@ class Engine:
             _ptr(self._ln_y), _ptr(self._ln_inv), _ptr(self._gC_s), _ptr(self._ew3_p_sum),
             *(_ptr(g_th[k]) for k in ("Ws", "bs", "Wt1", "bt1", "Wt2", "bt2", "Wc1", "bc1", "Wc2", "bc2")),
             *(_ptr(g_ps[k]) for k in ("g_head", "b_head", "V", "c")),
-            _ptr(self._d_logs),
+            _ptr(self._d_logs), _ptr(s_override), _ptr(w_override),
             ctypes.c_void_p(torch.cuda.current_stream().cuda_stream),
         )
 

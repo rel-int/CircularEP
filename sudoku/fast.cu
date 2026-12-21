@@ -1592,14 +1592,15 @@ __global__ void k_finalize_mask_and_sc(
     float* __restrict__ Bw_out,     // (1,)
     float conv_tol,
     float beta,
-    int B
+    int B,
+    const float* __restrict__ w_force   // (B,) or nullptr: debug override of the gate
 ) {
     if (threadIdx.x != 0) return;
     int Bn = 0;
     float abs_beta = fabsf(beta);
     for (int b = 0; b < B; ++b) {
         float r = sqrtf(d_d2[b]) / (sqrtf(d_v2[b]) + 1e-20f);
-        float wi = (r < conv_tol) ? 1.0f : 0.0f;
+        float wi = w_force ? w_force[b] : ((r < conv_tol) ? 1.0f : 0.0f);
         w_out[b] = wi;
         if (wi > 0.5f) {
             w_idx_out[Bn] = b;
@@ -2884,6 +2885,9 @@ extern "C" void cep_full_forward_and_grads(
     float* g_g_head, float* g_b_head, float* g_V, float* g_c,
     // Output scalars: [0]=efree_ht_sq, [1]=loss
     float* d_logs,
+    // Debug only (nullptr in training): s_override (B, 81, 512) replaces the free phase's
+    // final iterate, w_override (B,) replaces the convergence gate
+    const float* s_override, const float* w_override,
     cudaStream_t stream
 ) {
     int rowsB = B * P_DIM;
@@ -2898,6 +2902,10 @@ extern "C" void cep_full_forward_and_grads(
     cudaMemsetAsync(d_x2,  0, B * sizeof(float), stream);
     cudaMemsetAsync(r_accum, 0, B * M_FREE * sizeof(float), stream);
 
+    if (s_override) {
+        cudaMemcpyAsync(s_final, s_override, (size_t)B * D_STATE * sizeof(float), cudaMemcpyDeviceToDevice, stream);
+        Ba = 0;
+    } else
     k_init_iter0_w<<<(rowsB + 7) / 8, 256, 0, stream>>>(
         x_inj_h16, s0_bias_h16, F_ref, dF_i8, G_i8, FG_scale, f_act, x_inj_act, active_idx, B);
 
@@ -2997,7 +3005,7 @@ extern "C" void cep_full_forward_and_grads(
     // Reuse active_idx for compact w_idx[0..Bn-1], d_counts[0] for Bn!
     int* w_idx = active_idx;
     k_finalize_mask_and_sc<<<1, 1, 0, stream>>>(
-        d_gn2, d_x2, r_accum, w_mask, w_idx, d_counts, sc2, c2b, Bw_buf, conv_tol, beta, B);
+        d_gn2, d_x2, r_accum, w_mask, w_idx, d_counts, sc2, c2b, Bw_buf, conv_tol, beta, B, w_override);
     cudaMemcpyAsync(g_h_count, d_counts, sizeof(int), cudaMemcpyDeviceToHost, stream);
     cudaStreamSynchronize(stream);
     int Bn = g_h_count[0];
