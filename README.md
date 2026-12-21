@@ -1,6 +1,6 @@
 # CircularEP-fast
 
-The same circular predictive coding models as [CircularEP](https://github.com/rel-int/CircularEP), the same recipes, the same local learning rule, trained **2–4× faster** on one H100.
+The same circular predictive coding models as [CircularEP](https://github.com/rel-int/CircularEP), the same recipes, the same local learning rule, trained **about 2–4× faster** on one H100.
 
 Every trainer gains one flag. `--engine fast` swaps the JAX reference for a GPU engine that computes the same thing with less waiting and less precision where it doesn't matter. The JAX reference is still there and still the default.
 
