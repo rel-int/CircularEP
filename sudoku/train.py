@@ -1,7 +1,7 @@
 """Train the standard Sudoku model (C=512, 250 epochs) with EP from random initialisation.
 
-    python -m sudoku.train [--seed S] [--epochs 250] [--out DIR] [--data_dir DIR]
-                           [--beta B] [--nudge_T T] [--nudge_m M]
+    python -m sudoku.train [--engine jax|fast] [--seed S] [--epochs 250] [--out DIR]
+                           [--data_dir DIR] [--beta B] [--nudge_T T] [--nudge_m M]
 
 writes best_canon.pkl / best_eq.pkl (best validation board accuracy of the canonical /
 damped readout) and final.pkl to --out (default runs/sudoku/s<seed>); evaluate them with
@@ -180,14 +180,15 @@ def _save(path, blob):
 
 
 def run(seed=0, epochs=250, out_dir=None, c=None, tag=None, report_every=1,
-        max_steps=None, n_valid=2000, data_dir=None):
+        max_steps=None, n_valid=2000, data_dir=None, engine="jax"):
     """Train the standard recipe from random init. `out_dir` (if given): writes
     `best_canon.pkl` / `best_eq.pkl` (strict board improvement on the first `n_valid`
     validation boards, ties keep the earlier epoch, epoch 1 always saves both) and
     `final.pkl` (always, at the end or at the first non-finite loss). Returns a dict
     with keys params, hist, best (dict of (board, epoch) per readout), cfg.
     `max_steps` (smoke tests only) stops every epoch after that many steps; `data_dir`
-    defaults to sudoku.data.RRN_DIR."""
+    defaults to sudoku.data.RRN_DIR. engine="fast" computes every training step and the
+    rho(J) probe with sudoku.fast (CUDA) instead of JAX; the rest of the loop is shared."""
     c = {**RECIPE, **(c or {})}
     tag = tag or f"sudoku_s{seed}"
     M.configure(c)
@@ -208,6 +209,27 @@ def run(seed=0, epochs=250, out_dir=None, c=None, tag=None, report_every=1,
     proj = jax.jit(lambda p, cap: M.project_spectral(p, cap=cap))
     rho_free_cfg = {"solver": "sweep", "T": 80}
 
+    def update(params, opt_state, px, py, cap_eff):
+        """One training step: step_fn -> lr_blend -> proj(cap_eff)."""
+        new, opt_state, logs = step_fn(params, opt_state, px, py)
+        return proj(lr_blend(new, params), cap_eff), opt_state, logs
+
+    def rho(params, puz):
+        return D.spectral_radius(M, params["theta"], puz, rho_free_cfg)
+
+    if engine == "fast":
+        from . import fast
+        lr_table = np.asarray(jax.vmap(sched)(jnp.arange(epochs * spe + 1)))
+        eng = fast.Engine(c, params, lr_table)
+        opt_state = None                                  # Adam state lives in eng
+
+        def update(params, opt_state, px, py, cap_eff):
+            params, logs = eng.update(params, px, py, cap_eff)
+            return params, None, logs
+
+        def rho(params, puz):
+            return eng.rho(params["theta"], puz)
+
     cap_eff = float(c["cap"])
     key = jax.random.PRNGKey(seed + 1)
     best = {"canon": (-1.0, None), "eq": (-1.0, None)}
@@ -226,17 +248,14 @@ def run(seed=0, epochs=250, out_dir=None, c=None, tag=None, report_every=1,
                 py = sx - 1
             else:
                 px, py = PTR[idx], YTR[idx]
-            prev_params = params
-            params, opt_state, logs = step_fn(params, opt_state, px, py)
-            params = lr_blend(params, prev_params)
-            params = proj(params, cap_eff)
+            params, opt_state, logs = update(params, opt_state, px, py, cap_eff)
             gate.append(float(logs["gate_frac"]))
         t_train += time.time() - t0
         if not math.isfinite(float(logs["loss"])):
             print(f"[{tag}] ep{ep + 1} NON-FINITE loss -> stop", flush=True)
             hist.append(dict(ep=ep + 1, nonfinite=True))
             break
-        cr_now = D.spectral_radius(M, params["theta"], PA[:256], rho_free_cfg)
+        cr_now = rho(params, PA[:256])
         cap_eff = rho_update(cap_eff, cr_now, c)
         params = proj(params, cap_eff)
         cell, board = Ev.canon_eval(params, PA, YA)
@@ -269,6 +288,8 @@ def run(seed=0, epochs=250, out_dir=None, c=None, tag=None, report_every=1,
 def main():
     ap = argparse.ArgumentParser(description="Train the standard Sudoku model "
                                              "(sudoku.train.RECIPE) with EP.")
+    ap.add_argument("--engine", default="jax", choices=("jax", "fast"),
+                    help="training engine: jax (the reference) or fast (sudoku.fast, CUDA)")
     ap.add_argument("--seed", type=int, default=0,
                     help="random seed (initialisation, data order, augmentation)")
     ap.add_argument("--epochs", type=int, default=250, help="training epochs")
@@ -301,7 +322,7 @@ def main():
         print(f"recipe overrides: {over}", flush=True)
     res = run(seed=args.seed, epochs=args.epochs, out_dir=out, c=c,
               tag=f"sudoku_s{args.seed}", max_steps=args.max_steps, n_valid=args.n_valid,
-              data_dir=args.data_dir)
+              data_dir=args.data_dir, engine=args.engine)
     print(f"best_canon={res['best']['canon']} best_eq={res['best']['eq']}", flush=True)
 
 
