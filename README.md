@@ -52,12 +52,17 @@ python -m recursive.train --engine fast
 python -m vision.train --dataset cifar10 --engine fast
 ```
 
-Single runs, seed 0, on one H100 (single-view test board accuracy, %; training time per epoch excludes validation):
+Single runs, seed 0, on one H100. Accuracy (%) as in [Results](#results): best top-1 for computer vision, single-view test board accuracy for Sudoku. Training time per epoch excludes evaluation.
 
 | Model | Paper (mean ± s.d.) | JAX, seed 0 | Fast, seed 0 | JAX s/epoch | Fast s/epoch |
 |---|---|---|---|---|---|
+| CIFAR-10 | 93.54 ± 0.11 | not rerun | 93.82 | 23.8 | 10.7 |
+| CIFAR-100 | 72.38 ± 0.32 | not rerun | 72.46 | 15.9 | 6.56 |
+| ImageNet32 | 39.31 ± 0.24 | not rerun | 39.33 | 374.6 (first epoch) | 181.5 |
 | Sudoku, standard (300 sweeps) | 66.4 ± 3.4 | 68.23 | 68.46 | 7.36 | 1.84 |
 | Sudoku, recursive (32 stages) | 84.4 ± 4.2 | not rerun | 86.77 | 277.5 | about 73 |
+
+Computer vision times are medians over epochs; the JAX ImageNet32 reference has a single epoch, which includes compilation, so its speedup comes from the first epochs (374.6 s against 192.0 s) and a steady-state benchmark (35.35 against 18.71 ms per step). The fast engines train 2.2× (CIFAR-10), 2.4× (CIFAR-100), about 1.9× (ImageNet32), 4.0× (standard Sudoku) and 3.8× (recursive Sudoku) faster per epoch. With the fast engine, evaluation included, a full CIFAR-100 run takes 23.5 min and a full ImageNet32 run 2.7 h.
 
 The standard model ran both engines with the same seed. Both peak at epoch 120–121 (validation 0.699 fast, 0.710 JAX) and then decline, and the checkpoint selected on validation avoids the decline. Up to the peak the two validation curves stay within 0.08 board accuracy of each other; during the decline they wander apart by up to 0.37. A full run takes 20 min with the fast engine against 45 min with JAX, validation included. The recursive fast run takes 2.2 h including validation, against about 7 h for JAX (277.5 s/epoch measured on the same GPU; the full JAX run was not repeated). The recursive engine keeps FP32 copies of its state by default; `REC_FAST_FP32_MASTER=0` switches to FP16/BF16 storage, which is faster but drifts further from the JAX gradient.
 

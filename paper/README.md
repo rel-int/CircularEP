@@ -26,6 +26,8 @@ python -m vision.train --dataset imagenet32
 
 Each run writes to `runs/vision/<dataset>/s<seed>/` (`--out`): the history `<dataset>_s<seed>.json` (`best_acc`, per-epoch `hist`), the best parameters `<dataset>_s<seed>_best.pkl` and the resume state `<dataset>_s<seed>_ckpt.pkl` (`--ckpt_dir` moves the two `.pkl` files); `--resume` continues an interrupted run. The accuracy `acc` is evaluated after every epoch with the Anderson-accelerated free phase on CIFAR (the plain-sweep accuracy is logged as `acc_plain`) and with 40 plain sweeps on ImageNet32 (the Anderson accuracy is logged as `acc_aa`); `best_acc` is its maximum over epochs. `--damp`, `--cT` and `--beta_scale` override the preset.
 
+Add `--engine fast` to train with the CUDA engine of `vision/fast.py` (same recipe, data stream, evaluation and outputs; see [Fast engines](../README.md#fast-engines)). With seed 0 it reaches 93.82 (CIFAR-10), 72.46 (CIFAR-100) and 39.33 (ImageNet32).
+
 Expected best top-1 accuracy (%):
 
 | Dataset | Accuracy |
@@ -88,12 +90,12 @@ Expected board accuracy (%):
 
 ## Compute
 
-Approximate wall-clock time on one H100, with the JAX reference engine (fast engine for the Sudoku models in parentheses):
+Approximate wall-clock time on one H100, with the JAX reference engine (measured fast-engine runs in parentheses):
 
 | Experiment | Training (one run) | Evaluation |
 |---|---|---|
-| CIFAR-10, CIFAR-100 | 1.5–2 h | included in training |
-| ImageNet32 | about 5 h | included in training |
+| CIFAR-10, CIFAR-100 | 1.5–2 h (fast, CIFAR-100: 23.5 min) | included in training |
+| ImageNet32 | about 5 h (fast: 2.7 h) | included in training |
 | Sudoku, standard model | 45 min (fast: 20 min) | under 1 min for one view |
 | Sudoku, recursive model | about 7 h (fast: 2.2 h) | under 10 min for one view; of the order of a day for 64 views |
 
